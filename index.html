@@ -1,0 +1,98 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rain Clock</title>
+<meta name="claude:search" content="A 3D digital clock made of falling °, • and ~ characters that catch into hours, minutes and seconds. Shows the date and lets you pick a timezone.">
+<style>
+:root{color-scheme:dark}
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font:16px system-ui,sans-serif;color:#35f2df}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+select{opacity:0;transition:opacity .4s;position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom,0px));max-width:88%;font:inherit;background:#000;color:#35f2df;border:1px solid #35f2df;border-radius:99px;padding:10px 16px}
+select.show,select:focus{opacity:1}
+</style>
+<canvas id="c"></canvas>
+<select id="zone" aria-label="Timezone"></select>
+<script>
+const c=document.getElementById('c'),x=c.getContext('2d'),zone=document.getElementById('zone');
+const local=Intl.DateTimeFormat().resolvedOptions().timeZone;
+const zones=Intl.supportedValuesOf?Intl.supportedValuesOf('timeZone'):['Asia/Kolkata','Europe/London','America/New_York','Asia/Tokyo','Australia/Sydney'];
+[...new Set([local,'Asia/Kolkata','UTC',...zones])].forEach(z=>zone.add(new Option(z.replace(/_/g,' '),z)));
+try{const z=localStorage.getItem('zone');if(z)zone.value=z}catch(e){}
+if(!zone.value)zone.value=local;
+
+// °•~ in turquoise, gold, toxic green, red, green, blue
+const COLORS=['#35f2df','#ffc94a','#aaff00','#ff3b52','#3bff6e','#3b8bff'];
+const SP=COLORS.map(col=>['°','•','~'].map(ch=>{const e=document.createElement('canvas');e.width=e.height=32;const q=e.getContext('2d');
+ q.font='900 30px monospace';q.textAlign='center';
+ const m=q.measureText(ch),y=16+(m.actualBoundingBoxAscent-m.actualBoundingBoxDescent)/2;
+ q.shadowColor=col;q.shadowBlur=6;q.fillStyle=col;q.fillText(ch,16,y);return e}));
+
+let W,H,drops=[],slots=[];
+const rain=d=>{d.slot=-1;d.fly=false;d.x=Math.random()*W;d.y=-Math.random()*H;d.vx=0;d.vy=H*(.25+Math.random()*.4);d.z=Math.random()*200-100;return d};
+function size(){
+ const r=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;c.width=W*r;c.height=H*r;x.setTransform(r,0,0,r,0,0);
+ drops=Array.from({length:4500},()=>{const d=rain({k:Math.random()*3|0,r:Math.random()});d.y=Math.random()*H;return d});
+ slots=[];
+}
+onresize=size;size();
+
+const mask=document.createElement('canvas'),mq=mask.getContext('2d',{willReadFrequently:true});
+function setSlot(n,ch){
+ slots[n]=ch;
+ for(const d of drops)if(d.slot===n){const a=Math.random()*6.283,v=W*(.5+Math.random()*1.4);d.slot=-1;d.fly=true;d.vx=Math.cos(a)*v;d.vy=Math.sin(a)*v;d.z=Math.random()*300-150} // old number scatters and flies away
+ const date=n===8,digit=Math.min(W*.94/4.9,H*.34),font=date?Math.min(W*.94/(ch.length*.6),digit*.6):digit,cw=font*.6,colon=ch===':';
+ const gap=date?Math.max(1.7,font/20):Math.max(2.8,font/30);
+ const w=Math.ceil(date?cw*ch.length+4:cw),h=Math.ceil(font);mask.width=w;mask.height=h;
+ mq.font=`900 ${font}px monospace`;mq.textAlign='center';mq.textBaseline='middle';mq.fillStyle='#fff';mq.fillText(ch,w/2,h/2);
+ const a=mq.getImageData(0,0,w,h).data,on=(i,j)=>i>=0&&j>=0&&i<w&&j<h&&a[((j|0)*w+(i|0))*4+3]>128;
+ // digits are full width, colons narrow
+ let left=W/2-cw*3.5;for(let i=0;i<n;i++)left+=(i===2||i===5)?cw*.5:cw;
+ if(colon)left-=cw*.25;
+ if(date)left=W/2-w/2;
+ const free=drops.filter(d=>d.slot<0&&!d.fly);let used=0;
+ for(let j=0;j<h;j+=gap)for(let i=0;i<w;i+=gap){
+  if(!on(i,j)||used>=free.length)continue;
+  const d=free[used++];
+  d.slot=n;d.tx=left+i;d.ty=(date?H*.46+digit*.85:H*.46)-h/2+j;d.size=gap*2.5;d.edge=!date&&!(on(i-gap,j)&&on(i+gap,j)&&on(i,j-gap)&&on(i,j+gap));
+  const a2=Math.random()*6.283,far=W*(.15+Math.random()*.25);d.x=d.tx+Math.cos(a2)*far;d.y=d.ty+Math.sin(a2)*far;d.vx=d.vy=0;d.z=Math.random()*24-12;
+ }
+}
+
+let then=0,second='';
+const D=(o,z)=>new Intl.DateTimeFormat('en-GB',{...o,timeZone:z});
+function draw(ms){
+ const t=ms/1000,dt=Math.min(t-then,.04);then=t;
+ const now=new Date(),tz={timeZone:zone.value};
+ const time=new Intl.DateTimeFormat('en-GB',{...tz,hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(now);
+ if(time!==second||!slots.length){second=time;[...time].forEach((ch,n)=>{if(slots[n]!==ch)setSlot(n,ch)});
+  const date=D({weekday:'short',day:'numeric',month:'short',year:'numeric'},zone.value).format(now);
+  if(slots[8]!==date){setSlot(8,date)}}
+ x.globalCompositeOperation='source-over';x.fillStyle='#000';x.fillRect(0,0,W,H);x.globalCompositeOperation='lighter';
+ const yaw=Math.sin(t*.7)*.28,cos=Math.cos(yaw),sin=Math.sin(yaw),damp=Math.pow(.0004,dt);
+ for(const d of drops){
+  if(d.slot<0&&!d.fly)continue; // no rain: only scattering and gathering drops show
+  let col,z=d.z;
+  if(d.slot<0){
+   d.x+=d.vx*dt;d.y+=d.vy*dt;if(!d.fly)d.vy+=H*.35*dt;
+   if(d.y>H+20||(d.fly&&(d.y<-20||d.x<-20||d.x>W+20)))rain(d);
+   col=d.fly?1:d.r<.5?0:3+(d.k+(d.r*9|0))%3; // gold scatter, turquoise and RGB rain
+  }else{
+   d.vx=(d.vx+(d.tx-d.x)*90*dt)*damp;d.vy=(d.vy+(d.ty-d.y)*90*dt)*damp;
+   d.x+=d.vx*dt;d.y+=d.vy*dt;
+   z+=Math.sin(d.tx*.03+t*3)*10;
+   const moving=Math.abs(d.vy)>60;
+   const sweep=((d.tx+d.ty*.6-t*180)%420+420)%420;
+   col=moving?1:sweep<36?3+d.k:d.edge?2:Math.sin(d.tx*.015+d.ty*.02-t*2)>0?1:0; // motion, RGB sweep, toxic edges
+  }
+  const dx=d.x-W/2,p=600/(600+z*cos+(d.slot<0?0:dx*sin));
+  const s=(d.slot<0?6+d.r*6:d.size)*p;
+  x.globalAlpha=d.fly?.9:d.slot<0?.18+d.r*.22:1;
+  x.drawImage(SP[col][d.slot<0?d.k:d.r<.75?1:d.k],W/2+(dx*cos-(d.slot<0?z*sin:0))*p-s/2,H*.46+(d.y-H*.46)*p-s/2,s,s);
+ }
+ requestAnimationFrame(draw);
+}
+let hide;
+c.onclick=()=>{zone.classList.add('show');clearTimeout(hide);hide=setTimeout(()=>zone.classList.remove('show'),5000)};
+zone.onchange=()=>{second='';try{localStorage.setItem('zone',zone.value)}catch(e){}};
+requestAnimationFrame(draw);
+</script>
